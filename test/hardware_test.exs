@@ -48,6 +48,6 @@ defmodule TSL256X.HardwareTest do
   defp open(values \\ []) do
     FakeI2C.use(FakeI2C.registers(values), owner: self())
     {:ok, bus} = I2C.open("i2c-fake")
-    bus
+    %TSL256X{bus_ref: bus}
   end
 end

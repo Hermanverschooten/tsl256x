@@ -8,12 +8,12 @@ Find the I2C bus name first (the sensor is not opened by module name, it's opene
 
 ```elixir
 Circuits.I2C.detect_devices()
-# look for device id 0x29 (41) on one of the returned buses, e.g. "i2c-1"
+# look for 0x29 (41), 0x39 (57) or 0x49 (73) on one of the returned buses, e.g. "i2c-1"
 
 {:ok, sensor} = TSL256X.start("i2c-1")
 ```
 
-`TSL256X.start/2` returns `{:ok, %TSL256X{}}` or `{:error, reason}` — it fails if the bus can't be opened or the chip ID doesn't match a known TSL2560/2561 variant. Never construct `%TSL256X{}` by hand; always go through `start/2`.
+`TSL256X.start/2` takes the bus name and options `address:` (`0x29`, `0x39` or `0x49`, default `0x29`) and `retries:` (an integer second argument still means retries). It returns `{:ok, %TSL256X{}}` or `{:error, reason}` — it fails if the bus can't be opened or the chip ID doesn't match a known TSL2560/2561 variant. Never construct `%TSL256X{}` by hand; always go through `start/2`.
 
 All other functions take the `%TSL256X{}` struct returned by `start/2`, not the raw bus reference.
 
@@ -29,5 +29,5 @@ All other functions take the `%TSL256X{}` struct returned by `start/2`, not the 
 
 - `lux/1` will not return a lux value while `integration_time/1` is `3` (manual mode); it returns `{:error, :manual_integration}`.
 - In very bright light `lux/1` returns `{:error, :saturated}`. Lower the gain (`gain/2` with `0`) or shorten the integration time to measure brighter light; at 1x gain and 402 ms the sensor saturates around 40,000 lux.
-- The library always talks to I2C address `0x29` (ADDR SEL pin to GND). A sensor strapped to `0x39` (pin floating) or `0x49` (pin to VDD) is not supported.
+- The I2C address defaults to `0x29` (ADDR SEL pin to GND). For a sensor strapped to `0x39` (pin floating) or `0x49` (pin to VDD), pass `address:` to `start/2`; any other address returns `{:error, :invalid_address}`.
 - This library targets Nerves/embedded targets with real I2C hardware. The package ships no mock backend; to test code that uses it without hardware, set your own `Circuits.I2C` backend in `:circuits_i2c, :default_backend`.

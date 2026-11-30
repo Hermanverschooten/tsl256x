@@ -5,7 +5,7 @@ defmodule TSL256X.FakeI2C do
 
   import Bitwise
 
-  defstruct registers: <<>>, answer: true, owner: nil
+  defstruct registers: <<>>, answer: true, owner: nil, address: 0x29
 
   @doc """
   Returns the backend to put in `:circuits_i2c, :default_backend`, holding the
@@ -14,6 +14,7 @@ defmodule TSL256X.FakeI2C do
   Options:
 
     * `:answer` - `false` makes every transfer fail as if no device is there
+    * `:address` - the address the device answers on, defaults to `0x29`
     * `:owner` - pid that receives `{:fake_i2c, :write, data}` for every write and
       `{:fake_i2c, :closed}` when the bus is closed
   """
@@ -49,7 +50,8 @@ defmodule TSL256X.FakeI2C do
      %__MODULE__{
        registers: Keyword.fetch!(options, :registers),
        answer: Keyword.get(options, :answer, true),
-       owner: Keyword.get(options, :owner)
+       owner: Keyword.get(options, :owner),
+       address: Keyword.get(options, :address, 0x29)
      }}
   end
 
@@ -62,6 +64,10 @@ defmodule TSL256X.FakeI2C do
     def read(_bus, _address, _count, _options), do: {:error, :not_supported}
 
     def write(%{answer: false}, _address, _data, _options), do: {:error, :i2c_nak}
+
+    def write(%{address: device}, address, _data, _options) when address != device,
+      do: {:error, :i2c_nak}
+
     def write(%{owner: nil}, _address, _data, _options), do: :ok
 
     def write(%{owner: owner}, _address, data, _options) do
@@ -70,6 +76,10 @@ defmodule TSL256X.FakeI2C do
     end
 
     def write_read(%{answer: false}, _address, _data, _count, _options), do: {:error, :i2c_nak}
+
+    def write_read(%{address: device}, address, _data, _count, _options)
+        when address != device,
+        do: {:error, :i2c_nak}
 
     def write_read(bus, _address, <<command>>, count, _options) do
       {:ok, binary_part(bus.registers, band(command, 0x0F), count)}

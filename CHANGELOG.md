@@ -1,5 +1,6 @@
 ## v0.1.3
 
+* `start/2` takes an `address:` option for sensors on `0x39` or `0x49`; an integer second argument still means retries
 * Fix `start/1` raising when no device answers; it now returns `{:error, reason}` and closes the bus
 * Fix `stop/1` always crashing with a `FunctionClauseError`
 * `enable/1` and `disable/1` return `{:error, reason}` on an I2C failure instead of raising, as their spec says

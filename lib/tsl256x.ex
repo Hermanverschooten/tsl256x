@@ -6,30 +6,47 @@ defmodule TSL256X do
 
   """
 
-  defstruct bus_ref: nil, type: :unknown, rev: 0
+  defstruct bus_ref: nil, address: 0x29, type: :unknown, rev: 0
   @type t :: %__MODULE__{}
 
   alias Circuits.I2C
   alias TSL256X.Hardware
 
   @max_count %{0 => 5047, 1 => 37_177, 2 => 65_535}
+  @addresses [0x29, 0x39, 0x49]
 
   @doc """
   Start the sensor and return a struct for future calls.
 
+  Options:
+
+    * `:address` - the I2C address set by the ADDR SEL pin: `0x29` (to GND, the
+      default), `0x39` (floating) or `0x49` (to VDD)
+    * `:retries` - I2C retries, defaults to `1`
+
+  For backwards compatibility the retries can also be given as an integer.
+
   ## Examples
   ```elixir
-  iex> TSL256X.start("i2c-1", 4)
+  iex> TSL256X.start("i2c-1", address: 0x39)
   {:ok, %TSL256X{}}
   ```
   """
+  @spec start(String.t(), keyword() | integer()) :: {:ok, t()} | {:error, any()}
+  def start(i2c_bus, options \\ [])
 
-  @spec start(String.t(), integer()) :: {:ok, t()} | {:error, any()}
-  def start(i2c_bus, retries \\ 1) do
-    with {:ok, bus_ref} <- I2C.open(i2c_bus, retries: retries) do
-      case identify(bus_ref) do
+  def start(i2c_bus, retries) when is_integer(retries), do: start(i2c_bus, retries: retries)
+
+  def start(i2c_bus, options) when is_list(options) do
+    address = Keyword.get(options, :address, 0x29)
+
+    with :ok <- check_address(address),
+         {:ok, bus_ref} <- I2C.open(i2c_bus, retries: Keyword.get(options, :retries, 1)) do
+      sensor = %__MODULE__{bus_ref: bus_ref, address: address}
+
+      case identify(sensor) do
         {:ok, type, rev} ->
-          {:ok, %__MODULE__{bus_ref: bus_ref, type: type, rev: rev}}
+          {:ok, %{sensor | type: type, rev: rev}}
 
         {:error, reason} ->
           I2C.close(bus_ref)
@@ -38,9 +55,12 @@ defmodule TSL256X do
     end
   end
 
-  defp identify(bus_ref) do
-    with :ok <- Hardware.enable(bus_ref),
-         {:ok, type, rev} when type != :unknown <- Hardware.chip_id(bus_ref) do
+  defp check_address(address) when address in @addresses, do: :ok
+  defp check_address(_address), do: {:error, :invalid_address}
+
+  defp identify(sensor) do
+    with :ok <- Hardware.enable(sensor),
+         {:ok, type, rev} when type != :unknown <- Hardware.chip_id(sensor) do
       {:ok, type, rev}
     else
       {:ok, :unknown, _rev} -> {:error, :unknown_device}
@@ -59,22 +79,22 @@ defmodule TSL256X do
   ```
   """
   @spec stop(t()) :: :ok
-  def stop(%__MODULE__{bus_ref: bus_ref} = _sensor) do
-    Hardware.disable(bus_ref)
-    I2C.close(bus_ref)
+  def stop(%__MODULE__{} = sensor) do
+    Hardware.disable(sensor)
+    I2C.close(sensor.bus_ref)
   end
 
   @doc "Checks to see if the sensor is currently enabled."
   @spec enabled?(t()) :: boolean() | {:error, any()}
-  def enabled?(%__MODULE__{bus_ref: bus_ref} = _sensor), do: Hardware.enabled?(bus_ref)
+  def enabled?(%__MODULE__{} = sensor), do: Hardware.enabled?(sensor)
 
   @doc "Enable the sensor"
   @spec enable(t()) :: :ok | {:error, any()}
-  def enable(%__MODULE__{bus_ref: bus_ref} = _sensor), do: Hardware.enable(bus_ref)
+  def enable(%__MODULE__{} = sensor), do: Hardware.enable(sensor)
 
   @doc "Disable the sensor"
   @spec disable(t()) :: :ok | {:error, any()}
-  def disable(%__MODULE__{bus_ref: bus_ref} = _sensor), do: Hardware.disable(bus_ref)
+  def disable(%__MODULE__{} = sensor), do: Hardware.disable(sensor)
 
   @doc """
   Gets the current `gain` setting from the sensor:
@@ -84,7 +104,7 @@ defmodule TSL256X do
 
   """
   @spec gain(t()) :: 0 | 1 | {:error, any()}
-  def gain(%__MODULE__{bus_ref: bus_ref} = _sensor), do: Hardware.gain(bus_ref)
+  def gain(%__MODULE__{} = sensor), do: Hardware.gain(sensor)
 
   @doc """
   Sets the current `gain` setting for the sensor:
@@ -94,8 +114,8 @@ defmodule TSL256X do
 
   """
   @spec gain(t(), 0 | 1) :: :ok | {:error, any()}
-  def gain(%__MODULE__{bus_ref: bus_ref} = _sensor, value) when value in [0, 1],
-    do: Hardware.gain(bus_ref, value)
+  def gain(%__MODULE__{} = sensor, value) when value in [0, 1],
+    do: Hardware.gain(sensor, value)
 
   @doc """
   Gets the current `integration time` from the sensors.
@@ -110,15 +130,15 @@ defmodule TSL256X do
   When the value is set to 3, manual timing control is used, check the [datasheet](assets/datasheet.pdf) for more information.
   """
   @spec integration_time(t()) :: 0 | 1 | 2 | 3 | {:error, any()}
-  def integration_time(%__MODULE__{bus_ref: bus_ref} = _sensor),
-    do: Hardware.integration_time(bus_ref)
+  def integration_time(%__MODULE__{} = sensor),
+    do: Hardware.integration_time(sensor)
 
   @doc """
   Set the `integration time`, check `integration_time/1` for the possible values.
   """
   @spec integration_time(t(), 0..3) :: :ok | {:error, any()}
-  def integration_time(%__MODULE__{bus_ref: bus_ref} = _sensor, value) when value in 0..3,
-    do: Hardware.integration_time(bus_ref, value)
+  def integration_time(%__MODULE__{} = sensor, value) when value in 0..3,
+    do: Hardware.integration_time(sensor, value)
 
   @doc """
   Calculate the current light strength in lux.
@@ -136,8 +156,8 @@ defmodule TSL256X do
   """
   @spec lux(t()) :: non_neg_integer() | {:error, any()}
   def lux(%__MODULE__{} = sensor) do
-    with {:ok, <<ch0::little-16>>} <- Hardware.broadband(sensor.bus_ref),
-         {:ok, <<ch1::little-16>>} <- Hardware.infrared(sensor.bus_ref),
+    with {:ok, <<ch0::little-16>>} <- Hardware.broadband(sensor),
+         {:ok, <<ch1::little-16>>} <- Hardware.infrared(sensor),
          integ_time when is_integer(integ_time) <- integration_time(sensor),
          :ok <- check_integration(integ_time, ch0, ch1),
          gain when is_integer(gain) <- gain(sensor) do

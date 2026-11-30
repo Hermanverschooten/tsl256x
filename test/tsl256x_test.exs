@@ -34,6 +34,33 @@ defmodule TSL256XTest do
     end
   end
 
+  describe "start/2 with an address" do
+    test "talks to the sensor on the given address" do
+      FakeI2C.use(FakeI2C.registers(ch0: 1000, ch1: 200), address: 0x39)
+
+      assert {:ok, sensor} = TSL256X.start("i2c-fake", address: 0x39)
+      assert TSL256X.lux(sensor) == TPackage.calculate_lux(0, 2, 1000, 200)
+    end
+
+    test "uses 0x29 by default" do
+      FakeI2C.use(FakeI2C.registers(), address: 0x39)
+
+      assert {:error, _reason} = TSL256X.start("i2c-fake")
+    end
+
+    test "only accepts the addresses the sensor can have" do
+      FakeI2C.use(FakeI2C.registers())
+
+      assert TSL256X.start("i2c-fake", address: 0x23) == {:error, :invalid_address}
+    end
+
+    test "still accepts the retries as second argument" do
+      FakeI2C.use(FakeI2C.registers())
+
+      assert {:ok, _sensor} = TSL256X.start("i2c-fake", 3)
+    end
+  end
+
   describe "stop/1" do
     test "disables the sensor and closes the bus" do
       FakeI2C.use(FakeI2C.registers(), owner: self())
