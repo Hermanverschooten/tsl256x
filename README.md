@@ -11,7 +11,7 @@ by adding `tsl256x` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:tsl256x, "~> 0.1.2"}
+    {:tsl256x, "~> 0.1.3"}
   ]
 end
 ```

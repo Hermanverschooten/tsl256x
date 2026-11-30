@@ -4,11 +4,45 @@ defmodule TSL256XTest do
   alias TSL256X.FakeI2C
   alias TSL256X.TPackage
 
-  @tsl2561t 0x50
-  @gain_1x_402ms 0x02
+  @gain_1x_101ms 0x01
+  @manual_timing 0x03
 
   setup do
     on_exit(fn -> Application.delete_env(:circuits_i2c, :default_backend) end)
+  end
+
+  describe "start/1" do
+    test "returns an error when no device answers" do
+      FakeI2C.use(FakeI2C.registers(), answer: false, owner: self())
+
+      assert {:error, _reason} = TSL256X.start("i2c-fake")
+    end
+
+    test "closes the bus when no device answers" do
+      FakeI2C.use(FakeI2C.registers(), answer: false, owner: self())
+
+      TSL256X.start("i2c-fake")
+
+      assert_received {:fake_i2c, :closed}
+    end
+
+    test "closes the bus for an unknown device" do
+      FakeI2C.use(FakeI2C.registers(id: 0xF0), owner: self())
+
+      assert {:error, :unknown_device} = TSL256X.start("i2c-fake")
+      assert_received {:fake_i2c, :closed}
+    end
+  end
+
+  describe "stop/1" do
+    test "disables the sensor and closes the bus" do
+      FakeI2C.use(FakeI2C.registers(), owner: self())
+      {:ok, sensor} = TSL256X.start("i2c-fake")
+
+      assert TSL256X.stop(sensor) == :ok
+      assert_received {:fake_i2c, :write, <<0x80, 0x00>>}
+      assert_received {:fake_i2c, :closed}
+    end
   end
 
   describe "lux/1" do
@@ -23,14 +57,53 @@ defmodule TSL256XTest do
 
       assert TSL256X.lux(sensor) in 375..385
     end
+
+    test "returns an error in manual integration mode" do
+      sensor = start_sensor(timing: @manual_timing, ch0: 1000, ch1: 200)
+
+      assert TSL256X.lux(sensor) == {:error, :manual_integration}
+    end
+
+    test "returns an error when a channel is saturated at 402 ms" do
+      assert start_sensor(ch0: 65_535, ch1: 200) |> TSL256X.lux() == {:error, :saturated}
+      assert start_sensor(ch0: 1000, ch1: 65_535) |> TSL256X.lux() == {:error, :saturated}
+    end
+
+    test "returns an error when a channel is saturated at 101 ms" do
+      sensor = start_sensor(timing: @gain_1x_101ms, ch0: 37_177, ch1: 200)
+
+      assert TSL256X.lux(sensor) == {:error, :saturated}
+    end
+
+    test "returns an error when the bus fails" do
+      sensor = start_sensor(ch0: 1000)
+      FakeI2C.use(FakeI2C.registers(), answer: false)
+      {:ok, dead_bus} = Circuits.I2C.open("i2c-fake")
+
+      assert {:error, _reason} = TSL256X.lux(%{sensor | bus_ref: dead_bus})
+    end
   end
 
-  defp start_sensor(channels) do
-    registers =
-      <<0x03, @gain_1x_402ms, 0::64, @tsl2561t, 0, channels[:ch0]::little-16,
-        channels[:ch1]::little-16>>
+  describe "enabled?/1" do
+    test "is true when powered on" do
+      assert start_sensor() |> TSL256X.enabled?()
+    end
 
-    Application.put_env(:circuits_i2c, :default_backend, FakeI2C.backend(registers))
+    test "is false when powered off" do
+      refute start_sensor(control: 0x00) |> TSL256X.enabled?()
+    end
+
+    test "returns an error when the bus fails" do
+      sensor = start_sensor()
+      FakeI2C.use(FakeI2C.registers(), answer: false)
+      {:ok, dead_bus} = Circuits.I2C.open("i2c-fake")
+
+      assert {:error, _reason} = TSL256X.enabled?(%{sensor | bus_ref: dead_bus})
+    end
+  end
+
+  defp start_sensor(values \\ []) do
+    FakeI2C.use(FakeI2C.registers(values))
     {:ok, sensor} = TSL256X.start("i2c-fake")
     sensor
   end

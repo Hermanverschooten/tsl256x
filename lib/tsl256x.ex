@@ -1,10 +1,8 @@
 defmodule TSL256X do
   @moduledoc """
-  Documentation for `TSL256x family of Ligh to digital convertors`.
+  Driver for the TSL256x family of light-to-digital convertors.
 
-  This module supports TSL2560 and 2561 in both T and SC packages.
-
-  To start add the module to your mix.exs
+  This module supports TSL2560 and 2561 in both T and CS packages.
 
   """
 
@@ -13,6 +11,8 @@ defmodule TSL256X do
 
   alias Circuits.I2C
   alias TSL256X.Hardware
+
+  @max_count %{0 => 5047, 1 => 37_177, 2 => 65_535}
 
   @doc """
   Start the sensor and return a struct for future calls.
@@ -26,15 +26,25 @@ defmodule TSL256X do
 
   @spec start(String.t(), integer()) :: {:ok, t()} | {:error, any()}
   def start(i2c_bus, retries \\ 1) do
-    with {:ok, bus_ref} <- I2C.open(i2c_bus, retries: retries),
-         :ok <- Hardware.enable(bus_ref),
-         {:ok, type, rev} <- Hardware.chip_id(bus_ref) do
-      if type != :unknown do
-        {:ok, %__MODULE__{bus_ref: bus_ref, type: type, rev: rev}}
-      else
-        I2C.close(bus_ref)
-        {:error, :unknown_device}
+    with {:ok, bus_ref} <- I2C.open(i2c_bus, retries: retries) do
+      case identify(bus_ref) do
+        {:ok, type, rev} ->
+          {:ok, %__MODULE__{bus_ref: bus_ref, type: type, rev: rev}}
+
+        {:error, reason} ->
+          I2C.close(bus_ref)
+          {:error, reason}
       end
+    end
+  end
+
+  defp identify(bus_ref) do
+    with :ok <- Hardware.enable(bus_ref),
+         {:ok, type, rev} when type != :unknown <- Hardware.chip_id(bus_ref) do
+      {:ok, type, rev}
+    else
+      {:ok, :unknown, _rev} -> {:error, :unknown_device}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -50,12 +60,12 @@ defmodule TSL256X do
   """
   @spec stop(t()) :: :ok
   def stop(%__MODULE__{bus_ref: bus_ref} = _sensor) do
-    :ok = disable(bus_ref)
+    Hardware.disable(bus_ref)
     I2C.close(bus_ref)
   end
 
   @doc "Checks to see if the sensor is currently enabled."
-  @spec enabled?(t()) :: true | false | {:error, any()}
+  @spec enabled?(t()) :: boolean() | {:error, any()}
   def enabled?(%__MODULE__{bus_ref: bus_ref} = _sensor), do: Hardware.enabled?(bus_ref)
 
   @doc "Enable the sensor"
@@ -73,7 +83,7 @@ defmodule TSL256X do
   * 1 - 16X
 
   """
-  @spec gain(t()) :: 0 | 1
+  @spec gain(t()) :: 0 | 1 | {:error, any()}
   def gain(%__MODULE__{bus_ref: bus_ref} = _sensor), do: Hardware.gain(bus_ref)
 
   @doc """
@@ -113,27 +123,36 @@ defmodule TSL256X do
   @doc """
   Calculate the current light strength in lux.
 
+  Returns `{:error, :saturated}` when a channel is at its maximum count for the
+  integration time, so the light is too bright to measure with the current gain
+  and integration time, and `{:error, :manual_integration}` while the integration
+  time is set to manual (`3`).
+
   ## Example
   ```elixir
      iex> TSL256X.lux(sensor)
      2851
   ```
   """
-
+  @spec lux(t()) :: non_neg_integer() | {:error, any()}
   def lux(%__MODULE__{} = sensor) do
     with {:ok, <<ch0::little-16>>} <- Hardware.broadband(sensor.bus_ref),
          {:ok, <<ch1::little-16>>} <- Hardware.infrared(sensor.bus_ref),
-         integ_time when integ_time in [0, 1, 2] <- integration_time(sensor),
+         integ_time when is_integer(integ_time) <- integration_time(sensor),
+         :ok <- check_integration(integ_time, ch0, ch1),
          gain when is_integer(gain) <- gain(sensor) do
-      func =
-        case sensor.type do
-          :TSL2560CS -> TSL256X.CSPackage
-          :TSL2561CS -> TSL256X.CSPackage
-          :TSL2561T -> TSL256X.TPackage
-          :TSL2560T -> TSL256X.TPackage
-        end
-
-      apply(func, :calculate_lux, [gain, integ_time, ch0, ch1])
+      package(sensor.type).calculate_lux(gain, integ_time, ch0, ch1)
     end
   end
+
+  defp check_integration(3, _ch0, _ch1), do: {:error, :manual_integration}
+
+  defp check_integration(integ_time, ch0, ch1) do
+    max_count = Map.fetch!(@max_count, integ_time)
+
+    if ch0 >= max_count or ch1 >= max_count, do: {:error, :saturated}, else: :ok
+  end
+
+  defp package(type) when type in [:TSL2560CS, :TSL2561CS], do: TSL256X.CSPackage
+  defp package(type) when type in [:TSL2560T, :TSL2561T], do: TSL256X.TPackage
 end

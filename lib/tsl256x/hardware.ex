@@ -45,9 +45,8 @@ defmodule TSL256X.Hardware do
   end
 
   def enabled?(bus_ref) do
-    case I2C.write_read(bus_ref, @default_addr, <<0x80>>, 1) do
-      {:ok, <<val>>} ->
-        band(val, 0x03) != 0
+    with {:ok, <<value>>} <- read_register(bus_ref, @register_control) do
+      band(value, 0x03) != 0
     end
   end
 
@@ -67,7 +66,7 @@ defmodule TSL256X.Hardware do
     read_register(bus_ref, @register_chan1_low, 2)
   end
 
-  @spec gain(I2C.Bus.t()) :: 0 | 1
+  @spec gain(I2C.Bus.t()) :: 0 | 1 | {:error, any()}
   def gain(bus_ref) do
     with {:ok, <<value>>} <- read_register(bus_ref, @register_timing) do
       bsr(value, 4)
@@ -107,25 +106,15 @@ defmodule TSL256X.Hardware do
     end
   end
 
-  def threshold_low(bus_ref) do
-    read_register(bus_ref, <<register(@register_th_low)>>, 2)
-  end
+  def threshold_low(bus_ref), do: read_word(bus_ref, @register_th_low)
 
-  def threshold_low(bus_ref, value) do
-    byte1 = band(value, 0xFF)
-    byte2 = value |> bsr(8) |> band(0xFF)
-    I2C.write(bus_ref, @default_addr, <<register(@register_th_low, 2), byte1, byte2>>)
-  end
+  def threshold_low(bus_ref, value) when value in 0..0xFFFF,
+    do: write_word(bus_ref, @register_th_low, value)
 
-  def threshold_high(bus_ref) do
-    read_register(bus_ref, <<register(@register_th_high)>>, 2)
-  end
+  def threshold_high(bus_ref), do: read_word(bus_ref, @register_th_high)
 
-  def threshold_high(bus_ref, value) do
-    byte1 = band(value, 0xFF)
-    byte2 = value |> bsr(8) |> band(0xFF)
-    I2C.write(bus_ref, @default_addr, <<register(@register_th_high, 2), byte1, byte2>>)
-  end
+  def threshold_high(bus_ref, value) when value in 0..0xFFFF,
+    do: write_word(bus_ref, @register_th_high, value)
 
   def cycles(bus_ref) do
     with {:ok, <<value>>} <- read_register(bus_ref, @register_int_ctrl) do
@@ -135,7 +124,7 @@ defmodule TSL256X.Hardware do
 
   def cycles(bus_ref, value) do
     with {:ok, <<current>>} <- read_register(bus_ref, @register_int_ctrl) do
-      new_cycle = current |> bor(band(value, 0x0F))
+      new_cycle = current |> band(0xF0) |> bor(band(value, 0x0F))
       I2C.write(bus_ref, @default_addr, <<register(@register_int_ctrl), new_cycle>>)
     end
   end
@@ -187,8 +176,18 @@ defmodule TSL256X.Hardware do
     {:error, "Count #{count} should be either 1 or 2"}
   end
 
+  defp read_word(bus_ref, register) do
+    with {:ok, <<value::little-16>>} <- read_register(bus_ref, register, 2) do
+      {:ok, value}
+    end
+  end
+
+  defp write_word(bus_ref, register, value) do
+    I2C.write(bus_ref, @default_addr, <<register(register, 2), value::little-16>>)
+  end
+
   def write_control_register(bus_ref, register) do
-    I2C.write!(bus_ref, @default_addr, <<register(@register_control), register>>)
+    I2C.write(bus_ref, @default_addr, <<register(@register_control), register>>)
   end
 
   defp register(register, count \\ 1)
