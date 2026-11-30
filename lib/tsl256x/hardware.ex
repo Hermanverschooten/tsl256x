@@ -3,7 +3,6 @@ defmodule TSL256X.Hardware do
   alias Circuits.I2C
   import Bitwise
 
-  @default_addr 0x29
   @command_bit 0x80
   @word_bit 0x20
 
@@ -19,11 +18,11 @@ defmodule TSL256X.Hardware do
   @register_chan0_low 0x0C
   @register_chan1_low 0x0E
 
-  @spec chip_id(I2C.Bus.t()) ::
+  @spec chip_id(TSL256X.t()) ::
           {:ok, :TSL2560CS | :TSL2561CS | :TSL2560T | :TSL2561T | :unknown, byte()}
           | {:error, any()}
-  def chip_id(bus_ref) do
-    case read_register(bus_ref, @register_id) do
+  def chip_id(sensor) do
+    case read_register(sensor, @register_id) do
       {:ok, <<dev_id>>} ->
         partno =
           bsr(dev_id, 4)
@@ -44,104 +43,93 @@ defmodule TSL256X.Hardware do
     end
   end
 
-  def enabled?(bus_ref) do
-    case I2C.write_read(bus_ref, @default_addr, <<0x80>>, 1) do
-      {:ok, <<val>>} ->
-        band(val, 0x03) != 0
+  def enabled?(sensor) do
+    with {:ok, <<value>>} <- read_register(sensor, @register_control) do
+      band(value, 0x03) != 0
     end
   end
 
-  def enable(bus_ref) do
-    write_control_register(bus_ref, @control_poweron)
+  def enable(sensor) do
+    write_control_register(sensor, @control_poweron)
   end
 
-  def disable(bus_ref) do
-    write_control_register(bus_ref, @control_poweroff)
+  def disable(sensor) do
+    write_control_register(sensor, @control_poweroff)
   end
 
-  def broadband(bus_ref) do
-    read_register(bus_ref, @register_chan0_low, 2)
+  def broadband(sensor) do
+    read_register(sensor, @register_chan0_low, 2)
   end
 
-  def infrared(bus_ref) do
-    read_register(bus_ref, @register_chan1_low, 2)
+  def infrared(sensor) do
+    read_register(sensor, @register_chan1_low, 2)
   end
 
-  @spec gain(I2C.Bus.t()) :: 0 | 1
-  def gain(bus_ref) do
-    with {:ok, <<value>>} <- read_register(bus_ref, @register_timing) do
+  @spec gain(TSL256X.t()) :: 0 | 1 | {:error, any()}
+  def gain(sensor) do
+    with {:ok, <<value>>} <- read_register(sensor, @register_timing) do
       bsr(value, 4)
       |> band(0x01)
     end
   end
 
-  @spec gain(I2C.Bus.t(), 0 | 1) :: :ok | {:error, any()}
-  def gain(bus_ref, value) do
-    with {:ok, <<current>>} <- read_register(bus_ref, @register_timing) do
+  @spec gain(TSL256X.t(), 0 | 1) :: :ok | {:error, any()}
+  def gain(sensor, value) do
+    with {:ok, <<current>>} <- read_register(sensor, @register_timing) do
       new_gain = value |> band(0x01) |> bsl(4)
 
       I2C.write(
-        bus_ref,
-        @default_addr,
+        sensor.bus_ref,
+        sensor.address,
         <<register(@register_timing), band(current, 0xEF) |> bor(new_gain)>>
       )
     end
   end
 
-  @spec integration_time(I2C.Bus.t()) :: 0 | 1 | 2 | 3 | {:error, any()}
-  def integration_time(bus_ref) do
-    with {:ok, <<value>>} <- read_register(bus_ref, @register_timing) do
+  @spec integration_time(TSL256X.t()) :: 0 | 1 | 2 | 3 | {:error, any()}
+  def integration_time(sensor) do
+    with {:ok, <<value>>} <- read_register(sensor, @register_timing) do
       band(value, 0x03)
     end
   end
 
-  def integration_time(bus_ref, value) do
-    with {:ok, <<current>>} <- read_register(bus_ref, @register_timing) do
+  def integration_time(sensor, value) do
+    with {:ok, <<current>>} <- read_register(sensor, @register_timing) do
       new_time = band(value, 0x03)
 
       I2C.write(
-        bus_ref,
-        @default_addr,
+        sensor.bus_ref,
+        sensor.address,
         <<register(@register_timing), band(current, 0xFC) |> bor(new_time)>>
       )
     end
   end
 
-  def threshold_low(bus_ref) do
-    read_register(bus_ref, <<register(@register_th_low)>>, 2)
-  end
+  def threshold_low(sensor), do: read_word(sensor, @register_th_low)
 
-  def threshold_low(bus_ref, value) do
-    byte1 = band(value, 0xFF)
-    byte2 = value |> bsr(8) |> band(0xFF)
-    I2C.write(bus_ref, @default_addr, <<register(@register_th_low, 2), byte1, byte2>>)
-  end
+  def threshold_low(sensor, value) when value in 0..0xFFFF,
+    do: write_word(sensor, @register_th_low, value)
 
-  def threshold_high(bus_ref) do
-    read_register(bus_ref, <<register(@register_th_high)>>, 2)
-  end
+  def threshold_high(sensor), do: read_word(sensor, @register_th_high)
 
-  def threshold_high(bus_ref, value) do
-    byte1 = band(value, 0xFF)
-    byte2 = value |> bsr(8) |> band(0xFF)
-    I2C.write(bus_ref, @default_addr, <<register(@register_th_high, 2), byte1, byte2>>)
-  end
+  def threshold_high(sensor, value) when value in 0..0xFFFF,
+    do: write_word(sensor, @register_th_high, value)
 
-  def cycles(bus_ref) do
-    with {:ok, <<value>>} <- read_register(bus_ref, @register_int_ctrl) do
+  def cycles(sensor) do
+    with {:ok, <<value>>} <- read_register(sensor, @register_int_ctrl) do
       value |> band(0x0F)
     end
   end
 
-  def cycles(bus_ref, value) do
-    with {:ok, <<current>>} <- read_register(bus_ref, @register_int_ctrl) do
-      new_cycle = current |> bor(band(value, 0x0F))
-      I2C.write(bus_ref, @default_addr, <<register(@register_int_ctrl), new_cycle>>)
+  def cycles(sensor, value) do
+    with {:ok, <<current>>} <- read_register(sensor, @register_int_ctrl) do
+      new_cycle = current |> band(0xF0) |> bor(band(value, 0x0F))
+      I2C.write(sensor.bus_ref, sensor.address, <<register(@register_int_ctrl), new_cycle>>)
     end
   end
 
-  def interrupt_mode(bus_ref) do
-    with {:ok, <<value>>} <- read_register(bus_ref, @register_int_ctrl) do
+  def interrupt_mode(sensor) do
+    with {:ok, <<value>>} <- read_register(sensor, @register_int_ctrl) do
       value
       |> bsr(4)
       |> band(0x03)
@@ -154,8 +142,8 @@ defmodule TSL256X.Hardware do
     end
   end
 
-  def interrupt_mode(bus_ref, value) when value in [:disabled, :level, :smb_alert, :test_mode] do
-    with {:ok, <<current>>} <- read_register(bus_ref, @register_int_ctrl) do
+  def interrupt_mode(sensor, value) when value in [:disabled, :level, :smb_alert, :test_mode] do
+    with {:ok, <<current>>} <- read_register(sensor, @register_int_ctrl) do
       value =
         case value do
           :disabled -> 0
@@ -166,29 +154,39 @@ defmodule TSL256X.Hardware do
         |> bsl(4)
 
       I2C.write(
-        bus_ref,
-        @default_addr,
+        sensor.bus_ref,
+        sensor.address,
         <<register(@register_int_ctrl), current |> band(0x0F) |> bor(value)>>
       )
     end
   end
 
-  def clear_interrupt(bus_ref) do
-    I2C.write(bus_ref, @default_addr, <<0xC0>>)
+  def clear_interrupt(sensor) do
+    I2C.write(sensor.bus_ref, sensor.address, <<0xC0>>)
   end
 
-  def read_register(bus_ref, register, count \\ 1)
+  def read_register(sensor, register, count \\ 1)
 
-  def read_register(bus_ref, register, count) when count in [1, 2] do
-    I2C.write_read(bus_ref, @default_addr, <<register(register, count)>>, count)
+  def read_register(sensor, register, count) when count in [1, 2] do
+    I2C.write_read(sensor.bus_ref, sensor.address, <<register(register, count)>>, count)
   end
 
   def read_register(_, _, count) do
     {:error, "Count #{count} should be either 1 or 2"}
   end
 
-  def write_control_register(bus_ref, register) do
-    I2C.write!(bus_ref, @default_addr, <<register(@register_control), register>>)
+  defp read_word(sensor, register) do
+    with {:ok, <<value::little-16>>} <- read_register(sensor, register, 2) do
+      {:ok, value}
+    end
+  end
+
+  defp write_word(sensor, register, value) do
+    I2C.write(sensor.bus_ref, sensor.address, <<register(register, 2), value::little-16>>)
+  end
+
+  def write_control_register(sensor, register) do
+    I2C.write(sensor.bus_ref, sensor.address, <<register(@register_control), register>>)
   end
 
   defp register(register, count \\ 1)

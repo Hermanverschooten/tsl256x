@@ -1,7 +1,7 @@
 defmodule TSL256X.MIXPROJECT do
   use Mix.Project
 
-  @version "0.1.2"
+  @version "0.1.3"
   @description "Driver for TSL256x family of Light-to-digital convertors"
   @source_url "https://github.com/Hermanverschooten/tsl256x"
 

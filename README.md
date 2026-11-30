@@ -11,7 +11,7 @@ by adding `tsl256x` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:tsl256x, "~> 0.1.2"}
+    {:tsl256x, "~> 0.1.3"}
   ]
 end
 ```
@@ -28,4 +28,11 @@ iex> {:ok, sensor} = TSL256X.start("i2c-1")
 {:ok, %TSL256X{...}}
 iex> TSL256X.lux(sensor)
 2851
+```
+
+The sensor's address depends on its ADDR SEL pin: `0x29` (to GND, the default),
+`0x39` (floating) or `0x49` (to VDD). Pass it when it isn't the default:
+
+```elixir
+iex> {:ok, sensor} = TSL256X.start("i2c-1", address: 0x39)
 ```
