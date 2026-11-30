@@ -71,7 +71,7 @@ defmodule TSL256X.TPackage do
   # 1.3 * 2^RATIO_SCALE
   @k7t 0x029A
   # 0.00146 * 2^LUX_SCALE
-  @b7t 0x008
+  @b7t 0x0018
   # 0.00112 * 2^LUX_SCALE
   @m7t 0x0012
   # 1.3 * 2^RATIO_SCALE
