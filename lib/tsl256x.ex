@@ -121,8 +121,8 @@ defmodule TSL256X do
   """
 
   def lux(%__MODULE__{} = sensor) do
-    with {:ok, <<ch0::16>>} <- Hardware.broadband(sensor.bus_ref),
-         {:ok, <<ch1::16>>} <- Hardware.infrared(sensor.bus_ref),
+    with {:ok, <<ch0::little-16>>} <- Hardware.broadband(sensor.bus_ref),
+         {:ok, <<ch1::little-16>>} <- Hardware.infrared(sensor.bus_ref),
          integ_time when integ_time in [0, 1, 2] <- integration_time(sensor),
          gain when is_integer(gain) <- gain(sensor) do
       func =
